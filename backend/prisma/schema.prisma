@@ -1,0 +1,540 @@
+// Dental Premium | Gestión Inteligente de Citas
+// Modelo relacional PostgreSQL — Clínica Dental Premium, sede Comas
+// Zona horaria operativa: America/Lima
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVO
+  INACTIVO
+}
+
+enum PatientStatus {
+  ACTIVO
+  INACTIVO
+  BLOQUEADO
+}
+
+enum ConsentStatus {
+  PENDIENTE
+  OTORGADO
+  RECHAZADO
+  REVOCADO
+}
+
+enum AppointmentStatus {
+  PROGRAMADA
+  PENDIENTE_CONFIRMACION
+  CONFIRMADA
+  CANCELADA
+  REPROGRAMADA
+  ATENDIDA
+  AUSENTE
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageType {
+  TEXT
+  TEMPLATE
+  INTERACTIVE
+  IMAGE
+  DOCUMENT
+  AUDIO
+  SYSTEM
+}
+
+enum MessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  RECEIVED
+  TEST_MODE
+  CANCELLED
+}
+
+enum ReminderType {
+  REMINDER_24H
+  REMINDER_3H
+}
+
+enum ReminderStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  SKIPPED
+  CANCELLED
+}
+
+enum WaitlistStatus {
+  ACTIVO
+  NOTIFICADO
+  CONTACTADO
+  AGENDADO
+  EXPIRADO
+  CANCELADO
+}
+
+enum ConversationState {
+  IDLE
+  AWAITING_CANCEL_CONFIRM
+  AWAITING_RESCHEDULE_SLOT
+  HUMAN_HANDOFF
+}
+
+enum NotificationType {
+  CANCELACION
+  LISTA_ESPERA
+  FALLO_RECORDATORIO
+  CONFIRMACION
+  SISTEMA
+}
+
+enum NotificationSeverity {
+  INFO
+  SUCCESS
+  WARNING
+  CRITICAL
+}
+
+enum TemplateCategory {
+  UTILITY
+  MARKETING
+  AUTHENTICATION
+}
+
+enum TemplateStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAUSED
+  LOCAL
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String?
+  permissions Json     @default("[]")
+  users       User[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("roles")
+}
+
+model User {
+  id               String     @id @default(cuid())
+  code             String     @unique
+  email            String     @unique
+  passwordHash     String
+  firstName        String
+  lastName         String
+  phone            String?
+  status           UserStatus @default(ACTIVO)
+  roleId           String
+  role             Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  lastLoginAt      DateTime?
+  resetTokenHash   String?
+  resetTokenExpiry DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  patientsCreated     Patient[]                 @relation("PatientCreatedBy")
+  appointmentsCreated Appointment[]             @relation("AppointmentCreatedBy")
+  statusChanges       AppointmentStatusHistory[] @relation("StatusChangedBy")
+  auditLogs           AuditLog[]
+  waitlistCreated     WaitlistEntry[]           @relation("WaitlistCreatedBy")
+  notifications       Notification[]           @relation("NotificationUser")
+
+  @@index([roleId])
+  @@index([status])
+  @@map("users")
+}
+
+model Patient {
+  id              String        @id @default(cuid())
+  code            String        @unique
+  firstName       String
+  lastName        String
+  phone           String
+  phoneNormalized String
+  email           String?
+  documentType    String?
+  documentNumber  String?
+  birthDate       DateTime?
+  status          PatientStatus @default(ACTIVO)
+  consentStatus   ConsentStatus @default(PENDIENTE)
+  consentDate     DateTime?
+  consentSource   String?
+  consentRevokedAt DateTime?
+  notes           String?
+  createdById     String?
+  createdBy       User?         @relation("PatientCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  appointments  Appointment[]
+  consents      PatientConsent[]
+  messages      WhatsAppMessage[]
+  waitlist      WaitlistEntry[]
+  conversations ConversationSession[]
+
+  @@unique([phoneNormalized])
+  @@index([lastName, firstName])
+  @@index([status])
+  @@index([consentStatus])
+  @@map("patients")
+}
+
+model PatientConsent {
+  id        String        @id @default(cuid())
+  patientId String
+  patient   Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  status    ConsentStatus
+  source    String
+  evidence  String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime      @default(now())
+
+  @@index([patientId, createdAt])
+  @@map("patient_consents")
+}
+
+model Specialty {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String   @unique
+  description  String?
+  color        String   @default("#176B87")
+  durationMin  Int      @default(45)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  dentists     Dentist[]
+  appointments Appointment[]
+  waitlist     WaitlistEntry[]
+
+  @@map("specialties")
+}
+
+model Dentist {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  firstName   String
+  lastName    String
+  specialtyId String
+  specialty   Specialty @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  phone       String?
+  email       String?
+  color       String    @default("#176B87")
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  appointments Appointment[]
+
+  @@index([specialtyId])
+  @@index([active])
+  @@map("dentists")
+}
+
+model Office {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  floor     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  appointments Appointment[]
+
+  @@map("offices")
+}
+
+model Appointment {
+  id               String            @id @default(cuid())
+  code             String            @unique
+  patientId        String
+  patient          Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  dentistId        String
+  dentist          Dentist           @relation(fields: [dentistId], references: [id], onDelete: Restrict)
+  specialtyId      String
+  specialty        Specialty         @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  officeId         String
+  office           Office            @relation(fields: [officeId], references: [id], onDelete: Restrict)
+  startsAt         DateTime
+  endsAt           DateTime
+  durationMin      Int
+  status           AppointmentStatus @default(PROGRAMADA)
+  observations     String?
+  cancellationReason String?
+  confirmationRequestedAt DateTime?
+  confirmedAt      DateTime?
+  cancelledAt      DateTime?
+  attendedAt       DateTime?
+  rescheduledFromId String?
+  rescheduledFrom  Appointment?      @relation("RescheduleChain", fields: [rescheduledFromId], references: [id], onDelete: SetNull)
+  rescheduledTo    Appointment[]     @relation("RescheduleChain")
+  createdById      String?
+  createdBy        User?             @relation("AppointmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  statusHistory AppointmentStatusHistory[]
+  messages      WhatsAppMessage[]
+  reminders     ReminderJob[]
+  waitlistRecovered WaitlistEntry[]  @relation("RecoveredAppointment")
+  notifications Notification[]
+  conversations ConversationSession[]
+
+  @@index([startsAt])
+  @@index([status, startsAt])
+  @@index([patientId, startsAt])
+  @@index([dentistId, startsAt])
+  @@index([officeId, startsAt])
+  @@index([specialtyId])
+  @@map("appointments")
+}
+
+model AppointmentStatusHistory {
+  id            String            @id @default(cuid())
+  appointmentId String
+  appointment   Appointment       @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  fromStatus    AppointmentStatus?
+  toStatus      AppointmentStatus
+  reason        String?
+  changedById   String?
+  changedBy     User?             @relation("StatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime          @default(now())
+
+  @@index([appointmentId, createdAt])
+  @@map("appointment_status_history")
+}
+
+model WhatsAppTemplate {
+  id             String           @id @default(cuid())
+  name           String
+  language       String           @default("es")
+  category       TemplateCategory @default(UTILITY)
+  status         TemplateStatus   @default(LOCAL)
+  body           String
+  headerText     String?
+  footerText     String?
+  buttons        Json?
+  metaTemplateId String?
+  lastSyncedAt   DateTime?
+  active         Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  messages WhatsAppMessage[]
+
+  @@unique([name, language])
+  @@map("whatsapp_templates")
+}
+
+model WhatsAppMessage {
+  id            String           @id @default(cuid())
+  patientId     String?
+  patient       Patient?         @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  appointmentId String?
+  appointment   Appointment?     @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  templateId    String?
+  template      WhatsAppTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  direction     MessageDirection
+  type          MessageType
+  status        MessageStatus
+  toPhone       String?
+  fromPhone     String?
+  body          String?
+  payload       Json?
+  metaMessageId String?          @unique
+  errorCode     String?
+  errorMessage  String?
+  retryCount    Int              @default(0)
+  sentAt        DateTime?
+  deliveredAt   DateTime?
+  readAt        DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  reminderJobs ReminderJob[]
+
+  @@index([patientId, createdAt])
+  @@index([appointmentId])
+  @@index([status, createdAt])
+  @@index([direction, createdAt])
+  @@map("whatsapp_messages")
+}
+
+model WhatsAppWebhookEvent {
+  id          String    @id @default(cuid())
+  eventType   String
+  metaEventId String?   @unique
+  payload     Json
+  processed   Boolean   @default(false)
+  error       String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  @@index([processed, receivedAt])
+  @@map("whatsapp_webhook_events")
+}
+
+model ReminderJob {
+  id            String         @id @default(cuid())
+  appointmentId String
+  appointment   Appointment    @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  type          ReminderType
+  scheduledFor  DateTime
+  status        ReminderStatus @default(PENDING)
+  attempts      Int            @default(0)
+  maxAttempts   Int            @default(3)
+  lastError     String?
+  messageId     String?
+  message       WhatsAppMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  executedAt    DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([appointmentId, type])
+  @@index([status, scheduledFor])
+  @@map("reminder_jobs")
+}
+
+model WaitlistEntry {
+  id              String         @id @default(cuid())
+  patientId       String
+  patient         Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  specialtyId     String
+  specialty       Specialty      @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  preferredFrom   DateTime?
+  preferredTo     DateTime?
+  preferredDays   Json?
+  preferredTime   String?
+  priority        Int            @default(3)
+  status          WaitlistStatus @default(ACTIVO)
+  notes           String?
+  notifiedAt      DateTime?
+  contactedAt     DateTime?
+  recoveredAppointmentId String?
+  recoveredAppointment Appointment? @relation("RecoveredAppointment", fields: [recoveredAppointmentId], references: [id], onDelete: SetNull)
+  createdById     String?
+  createdBy       User?          @relation("WaitlistCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([status, specialtyId, priority])
+  @@index([patientId])
+  @@map("waitlist")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model ConversationSession {
+  id            String            @id @default(cuid())
+  patientId     String
+  patient       Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointmentId String?
+  appointment   Appointment?      @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  state         ConversationState @default(IDLE)
+  context       Json?
+  lastInboundAt DateTime?
+  lastOutboundAt DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@unique([patientId])
+  @@index([state])
+  @@map("conversation_sessions")
+}
+
+model Notification {
+  id            String               @id @default(cuid())
+  type          NotificationType
+  severity      NotificationSeverity @default(INFO)
+  title         String
+  message       String
+  appointmentId String?
+  appointment   Appointment?         @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  userId        String?
+  user          User?                @relation("NotificationUser", fields: [userId], references: [id], onDelete: SetNull)
+  readAt        DateTime?
+  createdAt     DateTime             @default(now())
+
+  @@index([readAt, createdAt])
+  @@index([type])
+  @@map("notifications")
+}
+
+model ClinicSettings {
+  id                 String   @id @default("default")
+  clinicName         String   @default("Clínica Dental Premium")
+  branch             String   @default("Sede Comas")
+  address            String   @default("Av. Alfredo Mendiola 1400, Comas, Lima — Ref. Mall Plaza Comas")
+  phone              String   @default("+51 900 000 000")
+  mapsUrl            String   @default("https://maps.google.com/?q=Mall+Plaza+Comas+Lima")
+  timezone           String   @default("America/Lima")
+  reminderHours      Json     @default("[24,3]")
+  implementationDate DateTime @default(now())
+  baselineAbsenceRate Float?
+  baselineConfirmationRate Float?
+  whatsappTestMode   Boolean  @default(true)
+  updatedAt          DateTime @updatedAt
+
+  @@map("clinic_settings")
+}
+
+model Counter {
+  key       String   @id
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("counters")
+}
+
+model MetricSnapshot {
+  id          String   @id @default(cuid())
+  periodKey   String   @unique
+  periodStart DateTime
+  periodEnd   DateTime
+  metrics     Json
+  createdAt   DateTime @default(now())
+
+  @@map("metric_snapshots")
+}
